@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { scanForCandidates, extractJsonAtPosition } from './utils/jsonScanner';
 import { ExtractedJson, JsonCandidate } from './types';
 import SideJsonPanel from './components/FloatingJsonWindow';
@@ -12,6 +12,18 @@ function App() {
   
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
+
+  // Sync scroll and handle window resize to ensure alignment
+  useEffect(() => {
+    const sync = () => {
+      if (textareaRef.current && backdropRef.current) {
+        backdropRef.current.scrollTop = textareaRef.current.scrollTop;
+        backdropRef.current.scrollLeft = textareaRef.current.scrollLeft;
+      }
+    };
+    window.addEventListener('resize', sync);
+    return () => window.removeEventListener('resize', sync);
+  }, []);
 
   const candidates: JsonCandidate[] = useMemo(() => {
     if (!inputText) return [];
@@ -89,17 +101,16 @@ function App() {
     return (
       <>
         {escape(before)}
-        {/* Updated highlight color for Light Mode - Light Blue/Indigo tint */}
-        <span className="bg-indigo-600/10 shadow-[0_0_0_1px_rgba(79,70,229,0.2)] rounded-sm">
+        <span className="bg-indigo-600/15 ring-1 ring-indigo-500/30 rounded-sm">
           {escape(highlight)}
         </span>
         {escape(after)}
-        <br /> 
       </>
     );
   }, [inputText, extractedData, rawCandidate]);
 
-  const placeholderText = ""; 
+  // Shared typography and layout classes for perfect alignment
+  const sharedTextClasses = "absolute inset-0 p-6 font-mono text-[13px] leading-[22px] whitespace-pre-wrap break-all border-none outline-none m-0";
 
   return (
     <div className="flex flex-col h-screen bg-[#f8fafc] text-slate-800 overflow-hidden font-sans selection:bg-indigo-100">
@@ -116,7 +127,7 @@ function App() {
         <div className="flex items-center gap-4 text-xs text-slate-500 font-medium">
           <div className="flex items-center gap-1.5 px-3 py-1 bg-slate-100 rounded-full border border-slate-200">
             <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-            <span className="text-slate-600">Triple-Pass Scanner Active</span>
+            <span className="text-slate-600 font-mono">TRIPLE-PASS SCANNER ACTIVE</span>
           </div>
         </div>
       </header>
@@ -124,13 +135,12 @@ function App() {
       {/* Main Split Layout */}
       <div className="flex-1 flex overflow-hidden relative divide-x divide-slate-200">
         
-        {/* Left Pane: Source Input (Always 50%) */}
-        <div className="w-1/2 relative flex flex-col bg-slate-50">
-          {/* Editor Toolbar */}
-          <div className="flex-none flex justify-between items-center px-4 py-2 bg-white border-b border-slate-200 text-xs text-slate-500">
-             <div className="flex items-center gap-2 font-medium">
+        {/* Left Pane: Source Input */}
+        <div className="w-1/2 relative flex flex-col bg-[#fcfdfe]">
+          <div className="flex-none flex justify-between items-center px-4 py-2 bg-white border-b border-slate-200 text-[11px] text-slate-400 uppercase tracking-wider font-bold">
+             <div className="flex items-center gap-2">
                <Layers className="w-3.5 h-3.5 text-indigo-500" />
-               <span>Input Source</span>
+               <span>Source Logs</span>
              </div>
              {inputText && (
                <button onClick={handleClear} className="flex items-center gap-1 hover:text-red-600 transition-colors group px-2 py-1 hover:bg-red-50 rounded">
@@ -139,14 +149,15 @@ function App() {
              )}
           </div>
 
-          <div className="flex-1 relative w-full h-full group">
-            {/* Backdrop Highlight Layer */}
+          <div className="flex-1 relative overflow-hidden group">
+            {/* Backdrop Highlight Layer - Exactly matched with Textarea */}
             <div 
               ref={backdropRef}
-              className="absolute inset-0 p-6 font-mono text-sm leading-6 whitespace-pre-wrap break-words pointer-events-none text-transparent overflow-hidden"
+              className={`${sharedTextClasses} pointer-events-none text-transparent overflow-y-auto scrollbar-hide`}
               aria-hidden="true"
+              style={{ boxSizing: 'border-box' }}
             >
-               {highlightHTML || (inputText ? null : <span className="text-transparent">Placeholder</span>)}
+               {highlightHTML}
             </div>
 
             {/* Foreground Textarea */}
@@ -156,37 +167,36 @@ function App() {
               onChange={(e) => setInputText(e.target.value)}
               onScroll={handleScroll}
               onClick={handleInteraction}
-              placeholder={placeholderText}
-              className="absolute inset-0 w-full h-full bg-transparent p-6 font-mono text-sm leading-6 whitespace-pre-wrap break-words resize-none focus:outline-none text-slate-700 z-10"
+              onKeyUp={handleInteraction} // Handle arrow keys
+              placeholder=""
+              className={`${sharedTextClasses} bg-transparent text-slate-700 z-10 resize-none overflow-y-auto`}
               spellCheck={false}
+              style={{ boxSizing: 'border-box', WebkitTextFillColor: 'initial' }}
             />
             
-            {/* Optimized Empty State Prompt */}
+            {/* Empty State */}
             {!inputText && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none">
-                <div className="text-center space-y-6 max-w-sm px-6">
-                  <div className="relative mx-auto w-24 h-24">
-                    <div className="absolute inset-0 bg-indigo-100 rounded-full blur-2xl animate-pulse"></div>
-                    <div className="relative flex items-center justify-center w-full h-full bg-white rounded-3xl border border-slate-100 shadow-xl shadow-slate-200/50">
-                      <FileText className="w-10 h-10 text-indigo-500" />
+                <div className="text-center space-y-4 max-w-sm px-6">
+                    <div className="flex items-center justify-center w-16 h-16 mx-auto bg-white rounded-2xl border border-slate-100 shadow-xl shadow-slate-200/50">
+                      <FileText className="w-8 h-8 text-indigo-500" />
                     </div>
-                  </div>
-                  <div className="space-y-3">
-                    <h3 className="text-slate-800 text-xl font-bold">Paste Dirty Logs Here</h3>
-                    <p className="text-slate-500 text-sm leading-relaxed">
-                      We support Java/Nginx logs, escaped strings, and mixed text.
-                      <br/>
-                      <span className="text-indigo-500 font-medium text-xs mt-2 inline-block bg-indigo-50 px-2 py-1 rounded">Cmd/Ctrl + V to paste</span>
-                    </p>
-                  </div>
+                    <div className="space-y-2">
+                      <h3 className="text-slate-700 text-lg font-bold">粘贴任意包含 JSON 的日志</h3>
+                      <p className="text-slate-400 text-sm">
+                        点击文本中的 JSON 片段（如 client、params）
+                        <br/>
+                        算法会自动识别转义结构并提取
+                      </p>
+                    </div>
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* Right Pane: JSON Viewer (Always 50%) */}
-        <div className="w-1/2 flex flex-col bg-white relative z-10">
+        {/* Right Pane: JSON Viewer */}
+        <div className="w-1/2 flex flex-col bg-white relative z-10 shadow-[-4px_0_24px_rgba(0,0,0,0.02)]">
           <SideJsonPanel 
             data={extractedData}
             rawCandidate={rawCandidate}
@@ -202,10 +212,13 @@ function App() {
       </div>
 
       {/* Footer */}
-      <footer className="flex-none bg-white border-t border-slate-200 px-6 py-2 text-[11px] text-slate-400 flex justify-between items-center select-none shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.02)]">
-        <span className="font-mono">Structures Detected: {candidates.length}</span>
+      <footer className="flex-none bg-white border-t border-slate-200 px-6 py-2 text-[11px] text-slate-400 flex justify-between items-center select-none">
+        <div className="flex gap-6 font-mono">
+           <span>Detecting: <strong className="text-indigo-600">{candidates.length}</strong> structures</span>
+           <span>Mode: <strong className="text-slate-600">High Precision</strong></span>
+        </div>
         <div className="flex gap-4">
-           <span className="flex items-center gap-1.5"><MousePointerClick className="w-3 h-3 text-indigo-500" /> Click structure to extract</span>
+           <span className="flex items-center gap-1.5"><MousePointerClick className="w-3 h-3 text-indigo-500" /> Click to extract</span>
         </div>
       </footer>
     </div>

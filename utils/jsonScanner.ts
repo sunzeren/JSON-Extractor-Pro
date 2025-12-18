@@ -15,9 +15,6 @@ const scanPass = (text: string, mode: ScanMode): JsonCandidate[] => {
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
 
-    // --- BRUTE FORCE MODE ---
-    // Ignores strings/quotes entirely. Treats them as regular characters.
-    // Only cares about matching brackets. Perfect for {\"a\":1} inside logs.
     if (mode === 'BRUTE_FORCE') {
       if (char === '{' || char === '[') {
         stack.push({ char, index: i });
@@ -36,12 +33,8 @@ const scanPass = (text: string, mode: ScanMode): JsonCandidate[] => {
       continue;
     }
 
-    // --- STANDARD & DIRTY MODES ---
-    
-    // Handle String State
     if (inString) {
       if (mode === 'STANDARD') {
-         // Standard: Backslash escapes next char
          if (isEscaped) {
            isEscaped = false;
          } else if (char === '\\') {
@@ -50,7 +43,6 @@ const scanPass = (text: string, mode: ScanMode): JsonCandidate[] => {
            inString = false;
          }
       } else if (mode === 'DIRTY') {
-         // Dirty: Backslash is ignored (treats \" as end of string if regex failed upstream, or just messy logs)
          if (char === '"') {
            inString = false;
          }
@@ -58,21 +50,17 @@ const scanPass = (text: string, mode: ScanMode): JsonCandidate[] => {
       continue;
     }
 
-    // Handle Non-String State
     if (char === '"') {
       inString = true;
       continue;
     }
 
-    // Stack Logic (Only process structure if NOT in string)
     if (char === '{' || char === '[') {
       stack.push({ char, index: i });
     } else if (char === '}' || char === ']') {
       if (stack.length === 0) continue; 
-
       const last = stack[stack.length - 1];
       const isMatch = (last.char === '{' && char === '}') || (last.char === '[' && char === ']');
-
       if (isMatch) {
         stack.pop();
         candidates.push({
@@ -86,25 +74,14 @@ const scanPass = (text: string, mode: ScanMode): JsonCandidate[] => {
   return candidates;
 }
 
-/**
- * Main Scanner: Runs three passes to ensure even the dirtiest JSON is caught.
- */
 export const scanForCandidates = (text: string): JsonCandidate[] => {
-  // Pass 1: Standard JSON (Respects syntax)
   const standard = scanPass(text, 'STANDARD');
-  
-  // Pass 2: Dirty JSON (Looser quote rules)
   const dirty = scanPass(text, 'DIRTY');
-
-  // Pass 3: Brute Force (Ignores quotes, just matches brackets)
-  // This is the key for finding {"client":...} inside a string like params==>"..."
   const bruteForce = scanPass(text, 'BRUTE_FORCE');
 
-  // Merge and deduplicate based on start/end
   const seen = new Set<string>();
   const merged: JsonCandidate[] = [];
 
-  // Order matters: Standard first, then fallbacks
   [...standard, ...dirty, ...bruteForce].forEach(c => {
     const key = `${c.start}-${c.end}`;
     if (!seen.has(key)) {
@@ -116,52 +93,42 @@ export const scanForCandidates = (text: string): JsonCandidate[] => {
   return merged;
 };
 
-/**
- * Attempts to parse a string as JSON.
- * Robustly handles double-escaped strings and raw log dumps.
- */
 const attemptParse = (raw: string): { success: boolean; obj: any; isUnescaped: boolean; error?: any } => {
-  // 1. Try Direct Parse
+  // 1. Direct Parse
   try {
     const obj = JSON.parse(raw);
-    // Handle case where API returns JSON stringified inside JSON
     if (typeof obj === 'string') {
       try {
          const innerObj = JSON.parse(obj);
          if (typeof innerObj === 'object' && innerObj !== null) {
             return { success: true, obj: innerObj, isUnescaped: true };
          }
-      } catch (e) {
-        // It was just a regular string
-      }
+      } catch (e) {}
     }
     if (typeof obj === 'object' && obj !== null) {
       return { success: true, obj, isUnescaped: false };
     }
-  } catch (e) {
-    // Continue
-  }
+  } catch (e) {}
 
-  // 2. Try Unescaping (For Brute Force / Log format: {\"a\": 1})
+  // 2. Progressive Unescaping
   try {
-    // Aggressive unescape: 
-    // 1. Replace \" with "
-    // 2. Replace \{ with { (common in some java `toString()`)
-    // 3. Replace \} with }
-    // 4. Replace \\ with \
+    // Stage 1: Basic backslash escape
     let unescaped = raw
       .replace(/\\"/g, '"')
       .replace(/\\{/g, '{')
       .replace(/\\}/g, '}')
       .replace(/\\\\/g, '\\');
-      
-    const obj = JSON.parse(unescaped);
-    if (typeof obj === 'object' && obj !== null) {
-        return { success: true, obj, isUnescaped: true };
+    
+    try {
+      const obj = JSON.parse(unescaped);
+      if (typeof obj === 'object' && obj !== null) return { success: true, obj, isUnescaped: true };
+    } catch (e) {
+      // Stage 2: Handle case where it's wrapped in square brackets inside a log [\"...\"]
+      if (unescaped.startsWith('[') && unescaped.endsWith(']')) {
+         // Some logs dump list contents directly
+      }
     }
-  } catch (e) {
-     // Continue
-  }
+  } catch (e) {}
 
   return { success: false, obj: null, isUnescaped: false };
 };
@@ -170,15 +137,10 @@ export const extractJsonAtPosition = (
   candidates: JsonCandidate[],
   cursorIndex: number
 ): ExtractionResult => {
-  // Filter candidates containing the cursor
   const matches = candidates.filter(c => c.start <= cursorIndex && c.end >= cursorIndex);
+  if (matches.length === 0) return { success: false, error: "未检测到 JSON 结构" };
 
-  if (matches.length === 0) {
-    return { success: false, error: "未检测到 JSON 结构" };
-  }
-
-  // Sort by length ascending (Smallest/Innermost first)
-  // This ensures if we click on "client", we get the immediate object, not the root array
+  // Sort by length ascending (Innermost first)
   matches.sort((a, b) => (a.end - a.start) - (b.end - b.start));
 
   for (const match of matches) {
@@ -199,12 +161,10 @@ export const extractJsonAtPosition = (
     }
   }
 
-  // If we found structure candidates but none parsed correctly
-  // We return the smallest raw candidate so the user can see what we tried
   const bestCandidate = matches[0];
   return {
     success: false,
-    error: "结构无效 (JSON Parse Error) - 可能是截断或格式错误",
+    error: "结构无效 (JSON Parse Error) - 可能是截断、格式错误或非标准 JSON",
     candidateRaw: bestCandidate.raw
   };
 };

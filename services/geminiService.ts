@@ -23,16 +23,16 @@ export const repairJsonWithGemini = async (brokenJson: string): Promise<string> 
 
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3-flash-preview',
       contents: prompt,
       config: {
         maxOutputTokens: 8192,
-        temperature: 0.1, // Low temperature for deterministic output
+        temperature: 0.1, 
       }
     });
 
     let text = response.text || "";
-    // Clean up potential markdown code blocks if the model ignores instruction
+    // Clean up potential markdown code blocks
     text = text.replace(/```json/g, '').replace(/```/g, '').trim();
     return text;
   } catch (error) {
